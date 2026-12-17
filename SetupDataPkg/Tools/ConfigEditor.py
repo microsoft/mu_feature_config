@@ -449,10 +449,19 @@ class application(tkinter.Frame):
         search_label.pack(side=tkinter.LEFT)
 
         self.search_active = False
+        self.global_matches = []
+        self.current_matches = []
+        self.current_match_index = -1
+        self._detached_tree_nodes = []
+        self._original_tree_order = {}
+        self._navigating_search = False
         self.search_var = tkinter.StringVar()
-        search_entry = tkinter.Entry(top_frame, textvariable=self.search_var)
-        search_entry.pack(side=tkinter.LEFT, fill=tkinter.X, expand=True)
-        search_entry.bind('<Return>', lambda event: self.search_widget_label())
+        self.search_entry = tkinter.Entry(top_frame, textvariable=self.search_var)
+        self.search_entry.pack(side=tkinter.LEFT, fill=tkinter.X, expand=True)
+        self.search_entry.bind('<Return>', lambda event: self.search_widget_label())
+        self.search_entry.bind('<Escape>', lambda event: self.clear_search())
+        root.bind('<Control-f>', self.focus_search_bar)
+        root.bind('<Control-F>', self.focus_search_bar)
 
         search_button = tkinter.Button(top_frame, text="Search", command=self.search_widget_label)
         search_button.pack(side=tkinter.LEFT, padx=5)
@@ -468,6 +477,15 @@ class application(tkinter.Frame):
 
         clear_button = tkinter.Button(top_frame, text="Clear", command=self.clear_search)
         clear_button.pack(side=tkinter.LEFT, padx=5)
+
+        self.filter_tree_var = tkinter.BooleanVar(value=True)
+        filter_tree_cb = tkinter.Checkbutton(
+            top_frame,
+            text="Filter Tree",
+            variable=self.filter_tree_var,
+            command=self._on_filter_tree_toggle,
+        )
+        filter_tree_cb.pack(side=tkinter.LEFT, padx=5)
 
         paned = ttk.Panedwindow(root, orient=tkinter.HORIZONTAL)
         paned.pack(fill=tkinter.BOTH, expand=True, padx=(4, 4))
@@ -654,139 +672,224 @@ class application(tkinter.Frame):
                         idx += 1
                         self.load_cfg_file(sub_path, idx, False)
 
+    def focus_search_bar(self, event=None):
+        """Focus the search entry and select any existing query text (Ctrl+F)."""
+        self.search_entry.focus_set()
+        self.search_entry.selection_range(0, tkinter.END)
+        return "break"
+
+    def _collect_tree_order(self, parent=""):
+        """Return tree item IDs in depth-first visual order."""
+        ordered = []
+        for iid in self.left.get_children(parent):
+            ordered.append(iid)
+            ordered.extend(self._collect_tree_order(iid))
+        return ordered
+
+    def _restore_tree_filter(self):
+        """Re-attach any tree nodes previously detached by search filtering in original order."""
+        if not self._detached_tree_nodes:
+            return
+        for parent, original_children in self._original_tree_order.items():
+            if parent and not self.left.exists(parent):
+                continue
+            for idx, iid in enumerate(original_children):
+                if self.left.exists(iid):
+                    self.left.move(iid, parent, idx)
+        self._detached_tree_nodes = []
+        self._original_tree_order = {}
+
+    def _apply_tree_filter(self, matching_page_ids):
+        """Detach tree nodes that do not lead to any matching page when Filter Tree is enabled."""
+        self._restore_tree_filter()
+        if not self.filter_tree_var.get() or not matching_page_ids:
+            return
+
+        keep_ids = set()
+        for page_id in matching_page_ids:
+            cur = page_id
+            while cur:
+                keep_ids.add(cur)
+                cur = self.left.parent(cur)
+
+        def detach_unmatched(parent=""):
+            children = list(self.left.get_children(parent))
+            self._original_tree_order[parent] = children
+            for iid in children:
+                if iid not in keep_ids:
+                    self._detached_tree_nodes.append(iid)
+                    self.left.detach(iid)
+                else:
+                    detach_unmatched(iid)
+
+        detach_unmatched("")
+
+    def _on_filter_tree_toggle(self):
+        """Apply or clear left-tree filtering when the Filter Tree checkbox is toggled."""
+        if not self.search_active:
+            return
+        if self.filter_tree_var.get():
+            matching_pages = {m["page_id"] for m in self.global_matches}
+            self._apply_tree_filter(matching_pages)
+        else:
+            self._restore_tree_filter()
+
+    def _search_in_config_data(self, search_term):
+        """Search all loaded pages across name, path, help text, and current value."""
+        matches = []
+        ordered_iids = self._collect_tree_order("")
+        for page_id in ordered_iids:
+            if page_id not in self.page_list:
+                continue
+            disp_list = sorted(self.page_list[page_id], key=lambda x: x["order"])
+            if len(disp_list) <= 2:
+                continue
+            for item_idx, item in enumerate(disp_list[2:]):
+                haystack = " ".join([
+                    str(item.get("name", "")),
+                    str(item.get("path", "")),
+                    str(item.get("help", "")),
+                    str(item.get("value", "")),
+                ]).lower()
+                if search_term in haystack:
+                    matches.append({
+                        "page_id": page_id,
+                        "item_idx": item_idx,
+                        "page_num": item_idx // self.page_size,
+                        "path": item.get("path", ""),
+                        "name": item.get("name", ""),
+                    })
+        return matches
+
+    def _navigate_to_match(self, match_index):
+        """Jump to the target match across tree pages and 500-item pagination boundaries."""
+        if not self.global_matches:
+            return
+        self.current_match_index = match_index % len(self.global_matches)
+        match = self.global_matches[self.current_match_index]
+        target_page = match["page_id"]
+        target_page_num = match["page_num"]
+
+        needs_rebuild = (
+            self.get_current_config_page() != target_page
+            or self.current_page != target_page_num
+        )
+        if needs_rebuild:
+            self._navigating_search = True
+            self.current_page = target_page_num
+            self.left.selection_set(target_page)
+            self.left.see(target_page)
+            self.build_config_data_page(target_page)
+            self._navigating_search = False
+        else:
+            self.highlight_label()
+
     def search_widget_label(self):
-        self.current_matches = []
-        self.current_match_index = -1
-
-        def expand_tree_to_page(page_id_list):
-            leaf_list = []
-            for item in self.left.get_children():
-                for child in self.left.get_children(item):
-                    for leaf in self.left.get_children(child):
-                        leaf_list.append(leaf)
-            sorted_page_id_list = sorted(page_id_list, key=lambda x: leaf_list.index(x))
-            first_page_id = sorted_page_id_list[0]
-            self.left.selection_set(first_page_id)
-            self.left.see(first_page_id)
-
-        def find_matching_knob_name(data, struct_name):
-            return next((knob.name for knob in data.schema.knobs if knob.type == struct_name), False)
-
-        def highlight_left_tree_label(page_id_list):
-            self.left.tag_configure("highlight", background="yellow")
-            for item in self.left.get_children():
-                for child in self.left.get_children(item):
-                    for leaf in self.left.get_children(child):
-                        if leaf in page_id_list:
-                            self.left.item(leaf, tags="highlight")
-                            self.left.see(leaf)
-
-        def search_in_config_data(search_term):
-            search_term = search_term.lower()
-            page_id_list = set()
-            for cfg_data in self.cfg_data_list.values():
-                data = cfg_data.cfg_data_obj
-                for struct in data.schema.structs:
-                    for member in struct.members:
-                        name = (member.pretty_name or member.name).lower()
-                        if search_term in name:
-                            knob_name = find_matching_knob_name(data, struct.name)
-                            if knob_name:
-                                page_id = f"{data.schema.knobs[0].namespace}.{knob_name}"
-                                page_id_list.add(page_id)
-            return list(page_id_list)
-
-        search_term = self.search_var.get().lower()
+        """Run a global search across all loaded knobs, filter/highlight the tree, and jump to match 1."""
+        search_term = self.search_var.get().strip().lower()
         if not search_term:
-            print("'Search term' is empty.")
+            self.clear_search(clear_search_bar=False)
             return
 
         self.clear_search(clear_search_bar=False)
-        search_result = search_in_config_data(search_term)
-        print(f"search result: {search_result}")
-        if search_result:
-            self.remove_highlight_in_left_tree()
-            self.search_active = True
-            expand_tree_to_page(search_result)
-            highlight_left_tree_label(search_result)
-            print(f"'{search_term}' found.")
-        else:
-            print(f"'{search_term}' not found.")
+        self.global_matches = self._search_in_config_data(search_term)
+        if not self.global_matches:
+            self.match_label.config(text="0/0")
             self.output_current_status(f"search term '{search_term}' not found.")
+            return
+
+        matching_pages = {m["page_id"] for m in self.global_matches}
+        self.search_active = True
+        self.left.tag_configure("highlight", background="yellow")
+        for page_id in matching_pages:
+            if self.left.exists(page_id):
+                self.left.item(page_id, tags=("highlight",))
+                self.left.see(page_id)
+
+        self._apply_tree_filter(matching_pages)
+        self._navigate_to_match(0)
 
     def remove_highlight_in_left_tree(self):
-        for item in self.left.get_children():
-            for child in self.left.get_children(item):
-                for leaf in self.left.get_children(child):
-                    self.left.item(leaf, tags=())
+        """Remove search highlight tags from all tree nodes."""
+        for iid in self._collect_tree_order(""):
+            self.left.item(iid, tags=())
 
     def clear_search(self, clear_search_bar=True):
+        """Clear search state, restore filtered tree nodes, and reset label highlights."""
         if clear_search_bar:
             self.search_var.set('')
+        self._restore_tree_filter()
         self.remove_highlight_in_left_tree()
         self.reset_widget_backgrounds()
         self.master.focus_set()
         self.search_active = False
+        self.global_matches = []
         self.current_matches = []
         self.current_match_index = -1
         self.match_label.config(text="")
 
     def reset_widget_backgrounds(self):
+        """Reset background color of all labels in the right pane."""
         for widget in self.right_grid.winfo_children():
             if isinstance(widget, tkinter.Label):
                 widget.configure(background=self.cget("background"))
 
     def highlight_label(self):
-        search_term = self.search_var.get().lower()
-        self.current_matches = [
-            widget for widget in self.right_grid.winfo_children()[1:]
-            if search_term in widget.cget('text').lower() and isinstance(widget, tkinter.Label)
-        ]
-
-        for widget in self.current_matches:
-            widget.configure(background="yellow")
-
-        if self.current_matches:
-            self.current_match_index = 0
-            self.highlight_current_entry()
-        else:
+        """Highlight all matching knobs on the current page and scroll to the active match."""
+        self.reset_widget_backgrounds()
+        if not self.search_active or not self.global_matches:
             self.match_label.config(text="")
-
-    def highlight_current_entry(self):
-        if not self.current_matches:
             return
 
-        widget_list = self.right_grid.winfo_children()[1:]
-        current_widget = self.current_matches[self.current_match_index]
-        label_index = widget_list.index(current_widget)
-        entry_widget = widget_list[label_index + 1]
+        cur_page = self.get_current_config_page()
+        page_match_paths = {
+            m["path"]
+            for m in self.global_matches
+            if m["page_id"] == cur_page and m["page_num"] == self.current_page
+        }
+        active_match = self.global_matches[self.current_match_index]
+        active_path = active_match["path"] if active_match["page_id"] == cur_page else None
 
-        if hasattr(entry_widget, 'selection_range'):
-            entry_value = entry_widget.get()
-            entry_widget.selection_range(0, len(entry_value))
-            entry_widget.focus_set()
+        active_label = None
+        active_entry = None
+        for widget in self.right_grid.winfo_children():
+            obj_name, _ = self.get_object_name(widget)
+            if not obj_name:
+                continue
+            if obj_name.startswith("LABEL_"):
+                item_path = obj_name[6:]
+                if item_path in page_match_paths:
+                    bg = "#ffb74d" if item_path == active_path else "yellow"
+                    widget.configure(background=bg)
+                    if item_path == active_path:
+                        active_label = widget
+            elif obj_name == active_path:
+                active_entry = widget
 
-        self.conf_canvas.update_idletasks()
-        widget_y = current_widget.winfo_y()
-        new_scroll = max(0, min(1, widget_y / self.right_grid.winfo_height()))
-        self.conf_canvas.update()
-        self.conf_canvas.yview_moveto(new_scroll)
+        self.match_label.config(text=f"{self.current_match_index + 1}/{len(self.global_matches)}")
 
-        self.match_label.config(text=f"{self.current_match_index + 1}/{len(self.current_matches)}")
+        if active_label is not None:
+            if active_entry is not None and hasattr(active_entry, 'selection_range'):
+                entry_value = active_entry.get()
+                active_entry.selection_range(0, len(entry_value))
+                active_entry.focus_set()
+            self.conf_canvas.update_idletasks()
+            total_h = max(1, self.right_grid.winfo_height())
+            widget_y = max(0, active_label.winfo_y() - 20)
+            new_scroll = max(0.0, min(1.0, widget_y / total_h))
+            self.conf_canvas.yview_moveto(new_scroll)
 
     def search_previous(self):
-        if not self.search_active or not self.current_matches:
+        """Navigate to the previous global search match across pages and tree nodes."""
+        if not self.search_active or not self.global_matches:
             return
-
-        self.current_match_index = (self.current_match_index - 1) % len(self.current_matches)
-        self.highlight_current_entry()
+        self._navigate_to_match(self.current_match_index - 1)
 
     def search_next(self):
-        if not self.search_active or not self.current_matches:
+        """Navigate to the next global search match across pages and tree nodes."""
+        if not self.search_active or not self.global_matches:
             return
-
-        self.current_match_index = (self.current_match_index + 1) % len(self.current_matches)
-        self.highlight_current_entry()
+        self._navigate_to_match(self.current_match_index + 1)
 
     def set_object_name(self, widget, name, file_id):
         self.conf_list[id(widget)] = (name, file_id)
@@ -891,10 +994,13 @@ class application(tkinter.Frame):
         self.conf_canvas.config(scrollregion=self.conf_canvas.bbox("all"))
 
     def on_config_page_select_change(self, event):
+        if self._navigating_search:
+            return
         self.update_config_data_on_page()
         sel = self.left.selection()
         if len(sel) > 0:
             page_id = sel[0]
+            self.current_page = 0
             self.build_config_data_page(page_id)
 
     def walk_widgets_in_layout(self, parent, callback_function, args=None):
