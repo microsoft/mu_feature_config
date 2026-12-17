@@ -449,6 +449,7 @@ class application(tkinter.Frame):
         search_label.pack(side=tkinter.LEFT)
 
         self.search_active = False
+        self._last_search_term = ""
         self.global_matches = []
         self.current_matches = []
         self.current_match_index = -1
@@ -458,7 +459,8 @@ class application(tkinter.Frame):
         self.search_var = tkinter.StringVar()
         self.search_entry = tkinter.Entry(top_frame, textvariable=self.search_var)
         self.search_entry.pack(side=tkinter.LEFT, fill=tkinter.X, expand=True)
-        self.search_entry.bind('<Return>', lambda event: self.search_widget_label())
+        self.search_entry.bind('<Return>', self._on_search_return)
+        self.search_entry.bind('<Shift-Return>', self._on_search_shift_return)
         self.search_entry.bind('<Escape>', lambda event: self.clear_search())
         root.bind('<Control-f>', self.focus_search_bar)
         root.bind('<Control-F>', self.focus_search_bar)
@@ -745,6 +747,9 @@ class application(tkinter.Frame):
             if len(disp_list) <= 2:
                 continue
             for item_idx, item in enumerate(disp_list[2:]):
+                itype = item.get("type", "").split(",")[0].upper()
+                if itype == "ARRAY_KNOB":
+                    continue
                 haystack = " ".join([
                     str(item.get("name", "")),
                     str(item.get("path", "")),
@@ -784,6 +789,21 @@ class application(tkinter.Frame):
         else:
             self.highlight_label()
 
+    def _on_search_return(self, event=None):
+        """Run search on a new query, or advance to the next match on repeated Enter."""
+        term = self.search_var.get().strip().lower()
+        if self.search_active and term == self._last_search_term and self.global_matches:
+            self.search_next()
+        else:
+            self.search_widget_label()
+        return "break"
+
+    def _on_search_shift_return(self, event=None):
+        """Jump to the previous match on Shift+Enter."""
+        if self.search_active and self.global_matches:
+            self.search_previous()
+        return "break"
+
     def search_widget_label(self):
         """Run a global search across all loaded knobs, filter/highlight the tree, and jump to match 1."""
         search_term = self.search_var.get().strip().lower()
@@ -792,6 +812,7 @@ class application(tkinter.Frame):
             return
 
         self.clear_search(clear_search_bar=False)
+        self._last_search_term = search_term
         self.global_matches = self._search_in_config_data(search_term)
         if not self.global_matches:
             self.match_label.config(text="0/0")
@@ -823,6 +844,7 @@ class application(tkinter.Frame):
         self.reset_widget_backgrounds()
         self.master.focus_set()
         self.search_active = False
+        self._last_search_term = ""
         self.global_matches = []
         self.current_matches = []
         self.current_match_index = -1
@@ -1327,6 +1349,7 @@ class application(tkinter.Frame):
     def load_cfg_file(self, path, file_id, clear_config):
         # Clear out old config if requested
         if clear_config is True:
+            self.clear_search()
             self.clear_widgets_inLayout()
             self.left.delete(*self.left.get_children())
             self.cfg_data_list = {}
