@@ -2,6 +2,7 @@
 <html lang="zh-Hant" data-theme="dark">
 <head>
 <meta charset="UTF-8" />
+<meta name="config-editor-token" content="__CONFIG_EDITOR_TOKEN__" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>MU Config Editor Web</title>
 <style>
@@ -418,10 +419,12 @@
     return k.name.toLowerCase().includes(lq) || k.path.toLowerCase().includes(lq) || k.help.toLowerCase().includes(lq) || k.value.toLowerCase().includes(lq);
   }
 
+  const sessionToken = document.querySelector('meta[name="config-editor-token"]').content;
+
   async function apiPost(url, payload) {
     const resp = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-Config-Editor-Token": sessionToken },
       body: JSON.stringify(payload)
     });
     const data = await resp.json();

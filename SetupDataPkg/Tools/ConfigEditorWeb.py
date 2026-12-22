@@ -13,6 +13,7 @@ import ctypes
 import datetime
 import json
 import os
+import secrets
 import sys
 import tempfile
 import threading
@@ -23,6 +24,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+
+TOKEN_HEADER = "X-Config-Editor-Token"
+TOKEN_PLACEHOLDER = "__CONFIG_EDITOR_TOKEN__"
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+WILDCARD_HOSTS = ("", "0.0.0.0", "::")
 
 
 def _check_admin_mode():
@@ -152,7 +158,7 @@ class ConfigSession:
         import BoardMiscInfo
         import WriteConfVarListToUefiVars
         import ReadUefiVarsToConfVarList
-        from VariableList import Schema
+        from VariableList import Schema, write_csv
 
         self._gen_mod = GenNCCfgData
         self._common_mod = CommonUtility
@@ -160,6 +166,7 @@ class ConfigSession:
         self._uefi_write = WriteConfVarListToUefiVars
         self._uefi_read = ReadUefiVarsToConfVarList
         self._schema_cls = Schema
+        self._write_csv = write_csv
 
         self.cfg_entries = []
         self.temp_files = []
@@ -358,6 +365,18 @@ class ConfigSession:
                         count += 1
             return count
 
+    def _restore_equivalent_defaults(self, entry):
+        """Restore defaults whose text changed only from binary rounding (e.g. 32-bit floats)."""
+        cfg_obj = entry["cfg_obj"]
+        for item in cfg_obj.knob_shim:
+            default_val = entry["defaults"].get(item["path"])
+            if default_val is None or item["value"] == default_val:
+                continue
+            fmt = item["inst"].format
+            default_bin = fmt.object_to_binary(fmt.string_to_object(default_val))
+            if fmt.object_to_binary(item["inst"].value) == default_bin:
+                item["value"] = cfg_obj.set_item_value(default_val, item)
+
     def load_delta_csv_bytes(self, raw_bytes):
         """Apply a delta CSV file across all loaded XML configs."""
         tmp = tempfile.NamedTemporaryFile(mode="wb", suffix=".csv", delete=False)
@@ -369,6 +388,7 @@ class ConfigSession:
         with self.lock:
             for entry in self.cfg_entries:
                 updated_total += entry["cfg_obj"].override_default_value(tmp.name)
+                self._restore_equivalent_defaults(entry)
         return updated_total
 
     def load_bin_bytes(self, raw_bytes):
@@ -377,6 +397,7 @@ class ConfigSession:
         with self.lock:
             for entry in self.cfg_entries:
                 entry["cfg_obj"].load_default_from_bin(bin_data, True)
+                self._restore_equivalent_defaults(entry)
 
     def load_svd_bytes(self, raw_bytes):
         """Apply a .svd settings file across all loaded XML configs."""
@@ -388,6 +409,7 @@ class ConfigSession:
         with self.lock:
             for entry in self.cfg_entries:
                 entry["cfg_obj"].load_from_svd(tmp.name)
+                self._restore_equivalent_defaults(entry)
 
     def export_artifact(self, kind):
         """Generate downloadable bytes and filename for bin, delta_bin, csv, full_csv, svd, or full_svd."""
@@ -413,10 +435,7 @@ class ConfigSession:
                 tmp = tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False)
                 tmp.close()
                 self.temp_files.append(tmp.name)
-                new_data = entry["cfg_obj"].generate_binary_array(False)
-                entry["cfg_obj"].generate_delta_file_from_bin(
-                    tmp.name, entry["org_bin"], new_data, full
-                )
+                self._write_csv(entry["cfg_obj"].schema, tmp.name, full, subknobs=False)
                 with open(tmp.name, "rb") as fd:
                     data = fd.read()
                 fname = "config_full.csv" if full else "config_delta.csv"
@@ -513,8 +532,26 @@ class ConfigSession:
                 os.remove(path)
 
 
-def make_handler(session, html_path):
-    """Create an HTTP request handler bound to the given ConfigSession and HTML file."""
+def build_allowed_hosts(bind_host, extra_hosts=()):
+    """Return the lowercase host names accepted in the HTTP Host header."""
+    allowed = set(LOOPBACK_HOSTS)
+    if bind_host not in WILDCARD_HOSTS:
+        allowed.add(bind_host.lower())
+    for host in extra_hosts:
+        allowed.add(host.lower())
+    return allowed
+
+
+def _parse_hostname(netloc):
+    """Return the lowercase host name from a host[:port] string, or None if malformed."""
+    try:
+        return urllib.parse.urlsplit(f"//{netloc}").hostname
+    except ValueError:
+        return None
+
+
+def make_handler(session, html_path, token, allowed_hosts):
+    """Create an HTTP request handler that only serves trusted hosts and same-origin writes."""
 
     class ConfigWebHandler(BaseHTTPRequestHandler):
         """HTTP handler serving the single-page UI and JSON API."""
@@ -532,19 +569,46 @@ def make_handler(session, html_path):
             self.end_headers()
             self.wfile.write(body)
 
-        def _read_json_body(self):
-            """Parse the HTTP request body as JSON."""
+        def _read_body(self):
+            """Read the raw HTTP request body."""
             length = int(self.headers.get("Content-Length", "0"))
-            raw = self.rfile.read(length) if length > 0 else b"{}"
-            return json.loads(raw.decode("utf-8"))
+            if length <= 0:
+                return b"{}"
+            return self.rfile.read(length)
+
+        def _host_error(self):
+            """Return an error if the Host header is untrusted (blocks DNS rebinding)."""
+            if _parse_hostname(self.headers.get("Host", "")) not in allowed_hosts:
+                return "Host not allowed. Use --allowed-host to permit additional host names."
+            return None
+
+        def _write_error(self):
+            """Return an error if a POST is cross-origin or lacks the session token."""
+            origin = self.headers.get("Origin")
+            if origin is not None:
+                origin_netloc = origin.partition("://")[2]
+                if origin_netloc.lower() != self.headers.get("Host", "").lower():
+                    return "Cross-origin request blocked."
+            supplied = self.headers.get(TOKEN_HEADER, "")
+            if not secrets.compare_digest(supplied.encode("utf-8"), token.encode("utf-8")):
+                return "Session expired or invalid. Refresh the page and try again."
+            return None
 
         def do_GET(self):
             """Handle GET requests for the UI, state payload, and file exports."""
+            error = self._host_error()
+            if error:
+                self._send_json({"ok": False, "error": error}, status=403)
+                return
+
             parsed = urllib.parse.urlparse(self.path)
             if parsed.path in ("/", "/index.html"):
-                body = html_path.read_bytes()
+                html = html_path.read_text(encoding="utf-8")
+                body = html.replace(TOKEN_PLACEHOLDER, token).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Frame-Options", "DENY")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -576,7 +640,13 @@ def make_handler(session, html_path):
             """Handle POST requests for loading files, editing knobs, and runtime UEFI ops."""
             parsed = urllib.parse.urlparse(self.path)
             try:
-                body = self._read_json_body()
+                raw_body = self._read_body()
+                error = self._host_error() or self._write_error()
+                if error:
+                    self._send_json({"ok": False, "error": error}, status=403)
+                    return
+
+                body = json.loads(raw_body.decode("utf-8"))
                 if parsed.path == "/api/load-xml":
                     clear = bool(body.get("clear", False))
                     if "content" in body:
@@ -663,6 +733,8 @@ def main():
     parser.add_argument("files", nargs="*", help="Optional initial .xml / .csv / .vl files")
     parser.add_argument("--tools-dir", default="", help="Path to SetupDataPkg\\Tools directory")
     parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
+    parser.add_argument("--allowed-host", action="append", default=[],
+                        help="Additional host name or IP accepted from browsers (repeatable)")
     parser.add_argument("--port", type=int, default=8765, help="Bind port (default: 8765)")
     parser.add_argument("--no-browser", action="store_true", help="Do not auto-open browser")
     args = parser.parse_args()
@@ -689,7 +761,10 @@ def main():
         else:
             print(f"WARNING: Skipping unsupported file '{file_arg}'")
 
-    handler_cls = make_handler(session, html_path)
+    allowed_hosts = build_allowed_hosts(args.host, args.allowed_host)
+    if args.host not in LOOPBACK_HOSTS:
+        print("WARNING: Listening beyond localhost. Anyone who can open this page can change settings.")
+    handler_cls = make_handler(session, html_path, secrets.token_urlsafe(32), allowed_hosts)
     server = ThreadingHTTPServer((args.host, args.port), handler_cls)
     actual_port = server.server_address[1]
     url = f"http://{args.host}:{actual_port}/"
