@@ -27,8 +27,8 @@ sys.dont_write_bytecode = True
 
 TOKEN_HEADER = "X-Config-Editor-Token"
 TOKEN_PLACEHOLDER = "__CONFIG_EDITOR_TOKEN__"
-LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
-WILDCARD_HOSTS = ("", "0.0.0.0", "::")
+BIND_HOST = "127.0.0.1"
+ALLOWED_HOSTS = (BIND_HOST, "localhost")
 
 
 def _check_admin_mode():
@@ -532,16 +532,6 @@ class ConfigSession:
                 os.remove(path)
 
 
-def build_allowed_hosts(bind_host, extra_hosts=()):
-    """Return the lowercase host names accepted in the HTTP Host header."""
-    allowed = set(LOOPBACK_HOSTS)
-    if bind_host not in WILDCARD_HOSTS:
-        allowed.add(bind_host.lower())
-    for host in extra_hosts:
-        allowed.add(host.lower())
-    return allowed
-
-
 def _parse_hostname(netloc):
     """Return the lowercase host name from a host[:port] string, or None if malformed."""
     try:
@@ -550,8 +540,8 @@ def _parse_hostname(netloc):
         return None
 
 
-def make_handler(session, html_path, token, allowed_hosts):
-    """Create an HTTP request handler that only serves trusted hosts and same-origin writes."""
+def make_handler(session, html_path, token):
+    """Create an HTTP request handler that only serves local hosts and same-origin writes."""
 
     class ConfigWebHandler(BaseHTTPRequestHandler):
         """HTTP handler serving the single-page UI and JSON API."""
@@ -578,8 +568,8 @@ def make_handler(session, html_path, token, allowed_hosts):
 
         def _host_error(self):
             """Return an error if the Host header is untrusted (blocks DNS rebinding)."""
-            if _parse_hostname(self.headers.get("Host", "")) not in allowed_hosts:
-                return "Host not allowed. Use --allowed-host to permit additional host names."
+            if _parse_hostname(self.headers.get("Host", "")) not in ALLOWED_HOSTS:
+                return "Host not allowed. Open the editor through 127.0.0.1 or localhost."
             return None
 
         def _write_error(self):
@@ -732,9 +722,6 @@ def main():
     parser = argparse.ArgumentParser(description="Web-based MU Config Editor")
     parser.add_argument("files", nargs="*", help="Optional initial .xml / .csv / .vl files")
     parser.add_argument("--tools-dir", default="", help="Path to SetupDataPkg\\Tools directory")
-    parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
-    parser.add_argument("--allowed-host", action="append", default=[],
-                        help="Additional host name or IP accepted from browsers (repeatable)")
     parser.add_argument("--port", type=int, default=8765, help="Bind port (default: 8765)")
     parser.add_argument("--no-browser", action="store_true", help="Do not auto-open browser")
     args = parser.parse_args()
@@ -761,13 +748,10 @@ def main():
         else:
             print(f"WARNING: Skipping unsupported file '{file_arg}'")
 
-    allowed_hosts = build_allowed_hosts(args.host, args.allowed_host)
-    if args.host not in LOOPBACK_HOSTS:
-        print("WARNING: Listening beyond localhost. Anyone who can open this page can change settings.")
-    handler_cls = make_handler(session, html_path, secrets.token_urlsafe(32), allowed_hosts)
-    server = ThreadingHTTPServer((args.host, args.port), handler_cls)
+    handler_cls = make_handler(session, html_path, secrets.token_urlsafe(32))
+    server = ThreadingHTTPServer((BIND_HOST, args.port), handler_cls)
     actual_port = server.server_address[1]
-    url = f"http://{args.host}:{actual_port}/"
+    url = f"http://{BIND_HOST}:{actual_port}/"
     print(f"MU Config Editor Web running at {url}")
     print(f"Tools dir: {tools_dir} | AdminMode: {session.admin_mode} | UEFI Runtime: {session.runtime_uefi_available}")
     sys.stdout.flush()
