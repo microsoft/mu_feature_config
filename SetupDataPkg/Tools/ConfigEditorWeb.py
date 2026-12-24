@@ -431,13 +431,17 @@ class ConfigSession:
 
             if kind in ("csv", "full_csv"):
                 full = kind == "full_csv"
-                entry = self.cfg_entries[0]
                 tmp = tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False)
                 tmp.close()
                 self.temp_files.append(tmp.name)
-                self._write_csv(entry["cfg_obj"].schema, tmp.name, full, subknobs=False)
-                with open(tmp.name, "rb") as fd:
-                    data = fd.read()
+                data = b""
+                for entry in self.cfg_entries:
+                    self._write_csv(entry["cfg_obj"].schema, tmp.name, full, subknobs=False)
+                    with open(tmp.name, "rb") as fd:
+                        header = fd.readline()
+                        if not data:
+                            data = header
+                        data += fd.read()
                 fname = "config_full.csv" if full else "config_delta.csv"
                 return fname, "text/csv; charset=utf-8", data
 

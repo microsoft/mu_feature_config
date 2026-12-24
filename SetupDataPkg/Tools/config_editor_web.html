@@ -185,6 +185,7 @@
     background: var(--bg); border: 1px solid var(--border); border-radius: 5px;
     padding: 6px 8px; word-break: break-all; user-select: text;
   }
+  .insp-val.error { color: var(--red); background: var(--red-bg); border-color: var(--red); word-break: break-word; }
   .insp-help {
     font-size: 12.5px; line-height: 1.5; background: var(--bg);
     border: 1px solid var(--border); border-radius: 5px; padding: 8px 10px;
@@ -622,12 +623,14 @@
     }
     elBtnCopyPath.disabled = false;
     const mod = isModified(k);
+    const inv = state.invalidMap.get(k.id);
     const rangeText = k.options
       ? k.options.join(" | ")
       : (k.min !== null && k.max !== null ? `${k.min} .. ${k.max}` : `${k.size_bytes} bytes`);
 
     elInspectorBody.innerHTML = `
       <div class="insp-title">${escapeHtml(k.name)} ${mod ? '<span class="badge mod">Modified</span>' : ""}</div>
+      ${inv ? `<div class="insp-field"><div class="insp-label">Input Error</div><div class="insp-val error">${escapeHtml(inv.error)}</div></div>` : ""}
       <div class="insp-field"><div class="insp-label">Full Path</div><div class="insp-val">${escapeHtml(k.path)}</div></div>
       <div class="insp-field"><div class="insp-label">Description / Help</div><div class="insp-help">${highlightText(k.help || "(No help text)", state.searchQuery.trim())}</div></div>
       <div class="insp-field"><div class="insp-label">Current vs Default</div><div class="insp-val">Current: <strong>${escapeHtml(k.value)}</strong><br/>Default: ${escapeHtml(k.default_value)}</div></div>
@@ -652,7 +655,9 @@
       elStatusText.textContent = `Updated ${k.cname} -> ${k.value}`;
     } catch (err) {
       state.invalidMap.set(k.id, { raw: newValue, error: err.message });
+      state.selectedKnobId = k.id;
       renderVirtualTable();
+      renderInspector();
       elStatusText.textContent = `Error: ${err.message}`;
     }
   }
