@@ -1,0 +1,901 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="config-editor-token" content="__CONFIG_EDITOR_TOKEN__" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MU Config Editor Web</title>
+<style>
+  :root[data-theme="dark"] {
+    --bg: #0d1117;
+    --bg-panel: #161b22;
+    --bg-elev: #1c2128;
+    --bg-hover: #21262d;
+    --bg-selected: #1f324d;
+    --bg-modified: rgba(210, 153, 34, 0.11);
+    --bg-match: rgba(242, 204, 96, 0.30);
+    --border: #30363d;
+    --text: #e6edf3;
+    --text-muted: #8b949e;
+    --accent: #58a6ff;
+    --accent-bg: rgba(88, 166, 255, 0.15);
+    --amber: #d29922;
+    --amber-bg: rgba(210, 153, 34, 0.18);
+    --green: #3fb950;
+    --green-bg: rgba(63, 185, 80, 0.16);
+    --red: #f85149;
+    --red-bg: rgba(248, 81, 73, 0.16);
+    --input-bg: #0d1117;
+  }
+  :root[data-theme="light"] {
+    --bg: #f6f8fa;
+    --bg-panel: #ffffff;
+    --bg-elev: #f3f4f6;
+    --bg-hover: #eaeef2;
+    --bg-selected: #ddf4ff;
+    --bg-modified: rgba(191, 135, 0, 0.10);
+    --bg-match: rgba(255, 212, 59, 0.55);
+    --border: #d0d7de;
+    --text: #1f2328;
+    --text-muted: #656d76;
+    --accent: #0969da;
+    --accent-bg: rgba(9, 105, 218, 0.10);
+    --amber: #9a6700;
+    --amber-bg: rgba(191, 135, 0, 0.15);
+    --green: #1a7f37;
+    --green-bg: rgba(26, 127, 55, 0.12);
+    --red: #cf222e;
+    --red-bg: rgba(207, 34, 46, 0.12);
+    --input-bg: #ffffff;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+    font-size: 13px; background: var(--bg); color: var(--text);
+  }
+  .app { display: flex; flex-direction: column; height: 100vh; }
+
+  .warn-banner {
+    display: none; padding: 6px 12px; background: var(--red-bg);
+    color: var(--red); border-bottom: 1px solid var(--red); font-size: 12px; font-weight: 600;
+  }
+  .warn-banner.show { display: block; }
+
+  .toolbar {
+    display: flex; align-items: center; gap: 6px; padding: 8px 12px;
+    background: var(--bg-panel); border-bottom: 1px solid var(--border); flex-shrink: 0; flex-wrap: wrap;
+  }
+  .brand { font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 8px; margin-right: 4px; }
+  .badge { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: var(--accent-bg); color: var(--accent); }
+  .badge.ok { background: var(--green-bg); color: var(--green); }
+  .badge.mod { background: var(--amber-bg); color: var(--amber); }
+  .spacer { flex: 1; }
+
+  button, select.menu-select {
+    background: var(--bg-elev); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 5px 9px; font-size: 12px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  button:hover:not(:disabled), select.menu-select:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--text-muted); }
+  button:disabled, select.menu-select:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  button.active-pill { background: var(--amber-bg); color: var(--amber); border-color: var(--amber); font-weight: 600; }
+
+  .searchbar {
+    display: flex; align-items: center; gap: 8px; padding: 7px 12px;
+    background: var(--bg); border-bottom: 1px solid var(--border); flex-shrink: 0;
+  }
+  .search-input-wrap { position: relative; flex: 1; max-width: 520px; display: flex; align-items: center; }
+  .search-input-wrap input {
+    width: 100%; padding: 6px 30px 6px 28px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--input-bg); color: var(--text); font-size: 13px; outline: none;
+  }
+  .search-input-wrap input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-bg); }
+  .search-icon { position: absolute; left: 9px; color: var(--text-muted); pointer-events: none; }
+  .search-clear { position: absolute; right: 6px; background: transparent; border: none; color: var(--text-muted); font-size: 14px; padding: 2px 5px; }
+
+  .scope-group { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .scope-btn { border: none; border-radius: 0; padding: 4px 8px; font-size: 11px; background: var(--bg-panel); color: var(--text-muted); }
+  .scope-btn + .scope-btn { border-left: 1px solid var(--border); }
+  .scope-btn.active { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+
+  .match-counter { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-muted); min-width: 68px; text-align: center; }
+  .match-counter.has-matches { color: var(--accent); font-weight: 600; }
+  .match-counter.no-matches { color: var(--red); font-weight: 600; }
+
+  .main { display: flex; flex: 1; min-height: 0; overflow: hidden; }
+  .tree-pane {
+    width: 260px; min-width: 200px; background: var(--bg-panel);
+    border-right: 1px solid var(--border); display: flex; flex-direction: column; flex-shrink: 0;
+  }
+  .pane-header {
+    padding: 7px 10px; font-size: 11px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.04em; color: var(--text-muted); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .tree-list { flex: 1; overflow-y: auto; padding: 4px 0; }
+  .tree-item {
+    display: flex; align-items: center; gap: 6px; padding: 5px 10px;
+    cursor: pointer; user-select: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .tree-item:hover { background: var(--bg-hover); }
+  .tree-item.selected { background: var(--bg-selected); color: var(--accent); font-weight: 600; }
+  .tree-item.indent-1 { padding-left: 22px; }
+  .tree-label { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  .tree-count { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--bg-elev); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .tree-count.hit { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+  .tree-mod-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); flex-shrink: 0; }
+
+  .table-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
+  .table-head {
+    display: grid; grid-template-columns: 22px minmax(180px, 2.2fr) minmax(160px, 1.3fr) minmax(90px, 0.9fr) 50px;
+    gap: 8px; padding: 7px 12px; background: var(--bg-panel); border-bottom: 1px solid var(--border);
+    font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--text-muted); flex-shrink: 0;
+  }
+  .table-scroll { flex: 1; overflow-y: auto; position: relative; }
+  .virtual-spacer { position: relative; width: 100%; }
+  .virtual-rows { position: absolute; top: 0; left: 0; right: 0; }
+
+  .knob-row {
+    display: grid; grid-template-columns: 22px minmax(180px, 2.2fr) minmax(160px, 1.3fr) minmax(90px, 0.9fr) 50px;
+    gap: 8px; align-items: center; height: 46px; padding: 0 12px;
+    border-bottom: 1px solid var(--border); cursor: pointer;
+  }
+  .knob-row:hover { background: var(--bg-hover); }
+  .knob-row.modified { background: var(--bg-modified); }
+  .knob-row.selected { background: var(--bg-selected); }
+  .knob-row.active-match { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+  .status-cell { display: flex; justify-content: center; }
+  .mod-dot { width: 8px; height: 8px; border-radius: 50%; background: transparent; }
+  .knob-row.modified .mod-dot { background: var(--amber); }
+
+  .name-cell { min-width: 0; }
+  .knob-name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .knob-path { font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .val-cell { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .val-cell select, .val-cell input {
+    width: 100%; padding: 4px 7px; border-radius: 5px;
+    border: 1px solid var(--border); background: var(--input-bg); color: var(--text);
+    font-size: 12px; font-family: ui-monospace, Consolas, monospace; outline: none;
+  }
+  .val-cell select:focus, .val-cell input:focus { border-color: var(--accent); }
+  .val-cell input.invalid { border-color: var(--red); background: var(--red-bg); }
+  .val-err { font-size: 10px; color: var(--red); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .default-cell { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .act-cell { display: flex; justify-content: flex-end; }
+  .reset-btn { padding: 3px 7px; font-size: 11px; color: var(--amber); border-color: var(--amber); background: transparent; }
+  .reset-btn:hover { background: var(--amber-bg); }
+  mark { background: var(--bg-match); color: inherit; border-radius: 2px; padding: 0 1px; }
+
+  .inspector-pane {
+    width: 300px; min-width: 230px; background: var(--bg-panel);
+    border-left: 1px solid var(--border); display: flex; flex-direction: column; flex-shrink: 0;
+  }
+  .inspector-body { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .insp-title { font-size: 14px; font-weight: 700; word-break: break-word; }
+  .insp-field { display: flex; flex-direction: column; gap: 3px; }
+  .insp-label { font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; }
+  .insp-val {
+    font-family: ui-monospace, Consolas, monospace; font-size: 12px;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 5px;
+    padding: 6px 8px; word-break: break-all; user-select: text;
+  }
+  .insp-val.error { color: var(--red); background: var(--red-bg); border-color: var(--red); word-break: break-word; }
+  .insp-help {
+    font-size: 12.5px; line-height: 1.5; background: var(--bg);
+    border: 1px solid var(--border); border-radius: 5px; padding: 8px 10px;
+    white-space: pre-wrap; user-select: text;
+  }
+  .empty-state { padding: 36px 16px; text-align: center; color: var(--text-muted); }
+
+  .statusbar {
+    display: flex; align-items: center; gap: 10px; padding: 5px 12px;
+    background: var(--bg-panel); border-top: 1px solid var(--border);
+    font-size: 11.5px; color: var(--text-muted); flex-shrink: 0;
+  }
+  .status-pill { padding: 1px 7px; border-radius: 4px; background: var(--bg-elev); border: 1px solid var(--border); color: var(--text); font-size: 11px; }
+
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6);
+    display: none; align-items: center; justify-content: center; z-index: 200;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: min(860px, 92vw); max-height: 82vh; background: var(--bg-panel);
+    border: 1px solid var(--border); border-radius: 10px; display: flex; flex-direction: column; overflow: hidden;
+  }
+  .modal-header { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--border); font-weight: 700; }
+  .modal-body { flex: 1; overflow-y: auto; padding: 12px 16px; }
+  .modal-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--border); }
+  table.diff-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table.diff-table th, table.diff-table td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); }
+  table.diff-table th { color: var(--text-muted); font-size: 11px; text-transform: uppercase; }
+  .diff-old { color: var(--red); font-family: ui-monospace, monospace; text-decoration: line-through; }
+  .diff-new { color: var(--green); font-family: ui-monospace, monospace; font-weight: 600; }
+
+  .toast {
+    position: fixed; right: 16px; bottom: 40px; z-index: 300;
+    max-width: 440px; padding: 9px 14px; border-radius: 8px;
+    background: var(--bg-elev); color: var(--text);
+    border: 1px solid var(--border); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+    font-size: 12.5px; opacity: 0; pointer-events: none;
+    transform: translateY(8px); transition: opacity 0.18s ease, transform 0.18s ease;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .toast.ok { border-color: var(--green); }
+  .toast.err { border-color: var(--red); color: var(--red); }
+</style>
+</head>
+<body>
+<div class="app">
+  <div id="hashBanner" class="warn-banner"></div>
+
+  <div class="toolbar">
+    <div class="brand">
+      <span>MU Config Editor</span>
+      <span id="fileBadge" class="badge ok">No XML loaded</span>
+    </div>
+
+    <input type="file" id="xmlInput" accept=".xml" style="display:none" />
+    <input type="file" id="overlayInput" accept=".csv,.vl,.svd" style="display:none" />
+
+    <button id="btnOpenXml">Open XML...</button>
+    <button id="btnLoadOverlay" disabled title="Load .csv / .vl / .svd changes">Load CSV/VL/SVD...</button>
+
+    <select id="exportSelect" class="menu-select" disabled>
+      <option value="">Export...</option>
+      <option value="csv">Save Changes to CSV (.csv)</option>
+      <option value="full_csv">Save Full Config to CSV (.csv)</option>
+      <option value="delta_bin">Save Changes to Binary (.vl)</option>
+      <option value="bin">Save Full Config to Binary (.vl)</option>
+      <option value="svd">Save Changes to SVD (.svd)</option>
+      <option value="full_svd">Save Full Config to SVD (.svd)</option>
+    </select>
+
+    <select id="runtimeSelect" class="menu-select" disabled title="Requires Admin + edk2toollib">
+      <option value="">UEFI Variables...</option>
+      <option value="load">Load Runtime Variables from System</option>
+      <option value="save">Save Runtime Variables to System</option>
+      <option value="delete">Delete All Schema Variables on System</option>
+    </select>
+
+    <div class="spacer"></div>
+    <button id="btnModifiedOnly">Modified Only (<span id="modCount">0</span>)</button>
+    <button id="btnDiff" class="primary" disabled>Review Diff</button>
+    <button id="btnTheme">Light</button>
+  </div>
+
+  <div class="searchbar">
+    <div class="search-input-wrap">
+      <span class="search-icon">&#128269;</span>
+      <input id="searchInput" type="text" placeholder="Search Name / Path / Help / Value... (Ctrl+F)" />
+      <button id="btnClearSearch" class="search-clear" title="Clear (Esc)">&times;</button>
+    </div>
+    <div class="scope-group" id="scopeGroup">
+      <button class="scope-btn active" data-scope="all">All</button>
+      <button class="scope-btn" data-scope="name">Name</button>
+      <button class="scope-btn" data-scope="help">Help</button>
+      <button class="scope-btn" data-scope="value">Value</button>
+    </div>
+    <span id="matchCounter" class="match-counter"></span>
+    <button id="btnPrev" title="Previous match (Shift+Enter)" disabled>&uarr;</button>
+    <button id="btnNext" title="Next match (Enter)" disabled>&darr;</button>
+  </div>
+
+  <div class="main">
+    <aside class="tree-pane">
+      <div class="pane-header">
+        <span id="treeHeaderTitle">Config Tree</span>
+        <span id="treeCountInfo"></span>
+      </div>
+      <div id="treeList" class="tree-list"></div>
+    </aside>
+
+    <section class="table-pane">
+      <div class="table-head">
+        <span></span>
+        <span>Knob Name / Path</span>
+        <span>Current Value</span>
+        <span>Default</span>
+        <span style="text-align:right">Reset</span>
+      </div>
+      <div id="tableScroll" class="table-scroll">
+        <div id="virtualSpacer" class="virtual-spacer">
+          <div id="virtualRows" class="virtual-rows"></div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="inspector-pane">
+      <div class="pane-header">
+        <span>Inspector</span>
+        <button id="btnCopyPath" style="padding:2px 6px;font-size:11px" disabled>Copy Path</button>
+      </div>
+      <div id="inspectorBody" class="inspector-body">
+        <div class="empty-state">Select a knob to inspect its full description, type, range, and namespace.</div>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="statusbar">
+    <span id="statusText">Loading...</span>
+    <div class="spacer"></div>
+    <span id="pillAdmin" class="status-pill">Admin: -</span>
+    <span id="pillMfg" class="status-pill">Mfg: -</span>
+    <span id="pillMfci" class="status-pill">MFCI: -</span>
+  </footer>
+</div>
+
+<div id="diffModal" class="modal-backdrop">
+  <div class="modal">
+    <div class="modal-header">
+      <span>Configuration Diff (<span id="diffCountTitle">0</span> changes)</span>
+      <button id="btnCloseDiff">&times;</button>
+    </div>
+    <div id="diffModalBody" class="modal-body"></div>
+    <div class="modal-footer">
+      <button id="btnResetAll">Reset All Changes</button>
+      <button id="btnExportDeltaCsv" class="primary">Export Delta CSV</button>
+      <button id="btnCloseDiff2">Close</button>
+    </div>
+  </div>
+</div>
+
+  <div id="toast" class="toast"></div>
+<script>
+(() => {
+  const ROW_HEIGHT = 46;
+  const OVERSCAN = 8;
+
+  const state = {
+    system: {},
+    files: [],
+    knobs: [],
+    searchQuery: "",
+    searchScope: "all",
+    modifiedOnly: false,
+    selectedGroup: "__ALL__",
+    selectedKnobId: null,
+    globalMatches: [],
+    matchIndex: -1,
+    visibleKnobs: [],
+    invalidMap: new Map()
+  };
+
+  const elHashBanner = document.getElementById("hashBanner");
+  const elFileBadge = document.getElementById("fileBadge");
+  const elLoadOverlay = document.getElementById("btnLoadOverlay");
+  const elExportSelect = document.getElementById("exportSelect");
+  const elRuntimeSelect = document.getElementById("runtimeSelect");
+  const elModCount = document.getElementById("modCount");
+  const elBtnModifiedOnly = document.getElementById("btnModifiedOnly");
+  const elBtnDiff = document.getElementById("btnDiff");
+  const elSearchInput = document.getElementById("searchInput");
+  const elMatchCounter = document.getElementById("matchCounter");
+  const elBtnPrev = document.getElementById("btnPrev");
+  const elBtnNext = document.getElementById("btnNext");
+  const elTreeList = document.getElementById("treeList");
+  const elTreeHeaderTitle = document.getElementById("treeHeaderTitle");
+  const elTreeCountInfo = document.getElementById("treeCountInfo");
+  const elTableScroll = document.getElementById("tableScroll");
+  const elVirtualSpacer = document.getElementById("virtualSpacer");
+  const elVirtualRows = document.getElementById("virtualRows");
+  const elInspectorBody = document.getElementById("inspectorBody");
+  const elBtnCopyPath = document.getElementById("btnCopyPath");
+  const elStatusText = document.getElementById("statusText");
+  const elDiffModal = document.getElementById("diffModal");
+  const elDiffModalBody = document.getElementById("diffModalBody");
+  const elDiffCountTitle = document.getElementById("diffCountTitle");
+  const elToast = document.getElementById("toast");
+  let toastTimer = null;
+
+  function showToast(msg, kind = "ok") {
+    elToast.textContent = msg;
+    elToast.className = `toast show ${kind}`;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { elToast.classList.remove("show"); }, 3500);
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function isModified(k) { return k.value !== k.default_value; }
+  function highlightText(text, q) {
+    const safe = escapeHtml(text);
+    if (!q) return safe;
+    const escQ = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return safe.replace(new RegExp(`(${escQ})`, "gi"), "<mark>$1</mark>");
+  }
+  function matchesSearch(k, q, scope) {
+    if (!q) return true;
+    const lq = q.toLowerCase();
+    if (scope === "name") return k.name.toLowerCase().includes(lq) || k.path.toLowerCase().includes(lq) || k.cname.toLowerCase().includes(lq);
+    if (scope === "help") return k.help.toLowerCase().includes(lq);
+    if (scope === "value") return k.value.toLowerCase().includes(lq) || k.default_value.toLowerCase().includes(lq);
+    return k.name.toLowerCase().includes(lq) || k.path.toLowerCase().includes(lq) || k.help.toLowerCase().includes(lq) || k.value.toLowerCase().includes(lq);
+  }
+
+  const sessionToken = document.querySelector('meta[name="config-editor-token"]').content;
+
+  async function apiPost(url, payload) {
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Config-Editor-Token": sessionToken },
+      body: JSON.stringify(payload)
+    });
+    const data = await resp.json();
+    if (!resp.ok || data.ok === false) {
+      throw new Error(data.error || `HTTP ${resp.status}`);
+    }
+    return data;
+  }
+
+  function applyServerState(payload) {
+    state.system = payload.system || {};
+    state.files = payload.files || [];
+    state.knobs = payload.knobs || [];
+    state.invalidMap.clear();
+
+    const hasFiles = state.files.length > 0;
+    elFileBadge.textContent = hasFiles ? state.files.map(f => f.name).join(", ") : "No XML loaded";
+    elLoadOverlay.disabled = !hasFiles;
+    elExportSelect.disabled = !hasFiles;
+
+    const canRuntime = hasFiles && state.system.admin_mode && state.system.runtime_uefi_available;
+    elRuntimeSelect.disabled = !canRuntime;
+    elRuntimeSelect.title = canRuntime
+      ? "Read/Write live system UEFI variables"
+      : `Unavailable (Admin=${state.system.admin_mode}, edk2toollib=${state.system.runtime_uefi_available})`;
+
+    document.getElementById("pillAdmin").textContent = `Admin: ${state.system.admin_mode}`;
+    document.getElementById("pillMfg").textContent = `Mfg: ${state.system.manufacturing_mode}`;
+    document.getElementById("pillMfci").textContent = `MFCI: ${state.system.mfci_policy}`;
+
+    const mismatched = state.files.find(f => f.hash_mismatch);
+    if (mismatched) {
+      elHashBanner.textContent = `WARNING: ${mismatched.name} XML hash (${mismatched.xml_hash}) mismatches FW hash (${state.system.bios_schema_xml_hash})`;
+      elHashBanner.classList.add("show");
+    } else {
+      elHashBanner.classList.remove("show");
+    }
+
+    if (!state.selectedKnobId && state.knobs.length > 0) {
+      state.selectedKnobId = state.knobs[0].id;
+    }
+    recompute(true);
+  }
+
+  function recompute(resetMatchIdx = false) {
+    const q = state.searchQuery.trim();
+    const modifiedKnobs = state.knobs.filter(isModified);
+    elModCount.textContent = modifiedKnobs.length;
+    elBtnDiff.disabled = modifiedKnobs.length === 0;
+    elBtnModifiedOnly.classList.toggle("active-pill", state.modifiedOnly);
+
+    const pool = state.modifiedOnly ? modifiedKnobs : state.knobs;
+    state.globalMatches = q ? pool.filter(k => matchesSearch(k, q, state.searchScope)) : [];
+
+    if (q) {
+      if (state.globalMatches.length === 0) {
+        state.matchIndex = -1;
+        elMatchCounter.textContent = "0 matches";
+        elMatchCounter.className = "match-counter no-matches";
+      } else {
+        if (resetMatchIdx || state.matchIndex < 0 || state.matchIndex >= state.globalMatches.length) state.matchIndex = 0;
+        elMatchCounter.textContent = `${state.matchIndex + 1} / ${state.globalMatches.length}`;
+        elMatchCounter.className = "match-counter has-matches";
+      }
+      elBtnPrev.disabled = state.globalMatches.length === 0;
+      elBtnNext.disabled = state.globalMatches.length === 0;
+    } else {
+      state.matchIndex = -1;
+      elMatchCounter.textContent = "";
+      elMatchCounter.className = "match-counter";
+      elBtnPrev.disabled = true;
+      elBtnNext.disabled = true;
+    }
+
+    const filtered = q ? state.globalMatches : pool;
+    renderTree(filtered, q);
+
+    if (state.selectedGroup === "__ALL__") {
+      state.visibleKnobs = filtered;
+    } else {
+      state.visibleKnobs = filtered.filter(k => k.group_key === state.selectedGroup);
+      if (state.visibleKnobs.length === 0 && filtered.length > 0) {
+        state.selectedGroup = "__ALL__";
+        state.visibleKnobs = filtered;
+        renderTree(filtered, q);
+      }
+    }
+
+    renderVirtualTable();
+    renderInspector();
+    elStatusText.textContent = `${state.knobs.length} total knobs • ${state.visibleKnobs.length} shown • ${modifiedKnobs.length} modified`;
+  }
+
+  function renderTree(items, q) {
+    const nsMap = new Map();
+    items.forEach(k => {
+      if (!nsMap.has(k.namespace)) nsMap.set(k.namespace, new Map());
+      const gMap = nsMap.get(k.namespace);
+      if (!gMap.has(k.group_key)) gMap.set(k.group_key, { title: k.group_title, count: 0, hasMod: false });
+      const info = gMap.get(k.group_key);
+      info.count++;
+      if (isModified(k)) info.hasMod = true;
+    });
+
+    elTreeHeaderTitle.textContent = q ? "Filtered Tree" : "Config Tree";
+    elTreeCountInfo.textContent = `${items.length} knobs`;
+
+    if (items.length === 0) {
+      elTreeList.innerHTML = `<div class="empty-state">${state.files.length ? "No matching knobs" : "Click Open XML... to load a schema"}</div>`;
+      return;
+    }
+
+    let html = `
+      <div class="tree-item ${state.selectedGroup === "__ALL__" ? "selected" : ""}" data-group="__ALL__">
+        <span class="tree-label">All Settings</span>
+        <span class="tree-count ${q ? "hit" : ""}">${items.length}</span>
+      </div>
+    `;
+    for (const [ns, gMap] of nsMap.entries()) {
+      let nsCount = 0;
+      gMap.forEach(v => nsCount += v.count);
+      html += `<div class="tree-item" style="cursor:default;color:var(--text-muted);font-weight:700;font-size:11px;padding-top:8px;" title="${escapeHtml(ns)}"><span class="tree-label">${escapeHtml(ns)}</span><span class="tree-count">${nsCount}</span></div>`;
+      for (const [gKey, info] of gMap.entries()) {
+        html += `
+          <div class="tree-item indent-1 ${state.selectedGroup === gKey ? "selected" : ""}" data-group="${escapeHtml(gKey)}" title="${escapeHtml(info.title)}">
+            ${info.hasMod ? '<span class="tree-mod-dot"></span>' : ""}
+            <span class="tree-label">${escapeHtml(info.title)}</span>
+            <span class="tree-count ${q ? "hit" : ""}">${info.count}</span>
+          </div>
+        `;
+      }
+    }
+    elTreeList.innerHTML = html;
+  }
+
+  function renderVirtualTable() {
+    const total = state.visibleKnobs.length;
+    elVirtualSpacer.style.height = `${total * ROW_HEIGHT}px`;
+    if (total === 0) {
+      elVirtualRows.style.transform = "translateY(0px)";
+      elVirtualRows.innerHTML = `<div class="empty-state">${state.files.length ? "No knobs match your current filter." : "No XML loaded yet. Click 'Open XML...' above."}</div>`;
+      return;
+    }
+
+    const scrollTop = elTableScroll.scrollTop;
+    const viewHeight = elTableScroll.clientHeight || 500;
+    const startIdx = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
+    const endIdx = Math.min(total, Math.ceil((scrollTop + viewHeight) / ROW_HEIGHT) + OVERSCAN);
+    const q = state.searchQuery.trim();
+    const activeMatchId = (state.matchIndex >= 0 && state.globalMatches[state.matchIndex]) ? state.globalMatches[state.matchIndex].id : null;
+
+    let html = "";
+    for (let i = startIdx; i < endIdx; i++) {
+      const k = state.visibleKnobs[i];
+      const mod = isModified(k);
+      const sel = state.selectedKnobId === k.id;
+      const inv = state.invalidMap.get(k.id);
+
+      let inputHtml = "";
+      if (k.options) {
+        const opts = k.options.map(o => `<option value="${escapeHtml(o)}" ${o === k.value ? "selected" : ""}>${escapeHtml(o)}</option>`).join("");
+        inputHtml = `<select data-knob-id="${escapeHtml(k.id)}">${opts}</select>`;
+      } else {
+        const dispVal = inv ? inv.raw : k.value;
+        inputHtml = `
+          <input type="text" data-knob-id="${escapeHtml(k.id)}" value="${escapeHtml(dispVal)}" class="${inv ? "invalid" : ""}" />
+          ${inv ? `<div class="val-err" title="${escapeHtml(inv.error)}">${escapeHtml(inv.error)}</div>` : ""}
+        `;
+      }
+
+      const cls = ["knob-row", mod ? "modified" : "", sel ? "selected" : "", activeMatchId === k.id ? "active-match" : ""].filter(Boolean).join(" ");
+      html += `
+        <div class="${cls}" data-knob-id="${escapeHtml(k.id)}">
+          <div class="status-cell"><span class="mod-dot"></span></div>
+          <div class="name-cell">
+            <div class="knob-name">${highlightText(k.name, q)}</div>
+            <div class="knob-path">${highlightText(k.path, q)}</div>
+          </div>
+          <div class="val-cell">${inputHtml}</div>
+          <div class="default-cell" title="Default: ${escapeHtml(k.default_value)}">${escapeHtml(k.default_value)}</div>
+          <div class="act-cell">${mod ? `<button class="reset-btn" data-reset-id="${escapeHtml(k.id)}" title="Reset to default">&#8634;</button>` : ""}</div>
+        </div>
+      `;
+    }
+    elVirtualRows.style.transform = `translateY(${startIdx * ROW_HEIGHT}px)`;
+    elVirtualRows.innerHTML = html;
+  }
+
+  function renderInspector() {
+    const k = state.knobs.find(x => x.id === state.selectedKnobId);
+    if (!k) {
+      elBtnCopyPath.disabled = true;
+      elInspectorBody.innerHTML = `<div class="empty-state">Select a knob to inspect its full description, type, range, and namespace.</div>`;
+      return;
+    }
+    elBtnCopyPath.disabled = false;
+    const mod = isModified(k);
+    const inv = state.invalidMap.get(k.id);
+    const rangeText = k.options
+      ? k.options.join(" | ")
+      : (k.min !== null && k.max !== null ? `${k.min} .. ${k.max}` : `${k.size_bytes} bytes`);
+
+    elInspectorBody.innerHTML = `
+      <div class="insp-title">${escapeHtml(k.name)} ${mod ? '<span class="badge mod">Modified</span>' : ""}</div>
+      ${inv ? `<div class="insp-field"><div class="insp-label">Input Error</div><div class="insp-val error">${escapeHtml(inv.error)}</div></div>` : ""}
+      <div class="insp-field"><div class="insp-label">Full Path</div><div class="insp-val">${escapeHtml(k.path)}</div></div>
+      <div class="insp-field"><div class="insp-label">Description / Help</div><div class="insp-help">${highlightText(k.help || "(No help text)", state.searchQuery.trim())}</div></div>
+      <div class="insp-field"><div class="insp-label">Current vs Default</div><div class="insp-val">Current: <strong>${escapeHtml(k.value)}</strong><br/>Default: ${escapeHtml(k.default_value)}</div></div>
+      <div class="insp-field"><div class="insp-label">Type &amp; Range / Size</div><div class="insp-val">${escapeHtml(k.type)} &bull; ${escapeHtml(rangeText)}</div></div>
+      <div class="insp-field"><div class="insp-label">Namespace / Source</div><div class="insp-val">${escapeHtml(k.namespace)}<br/>${escapeHtml(k.file_name)}</div></div>
+      ${mod ? `<button id="inspResetBtn" class="reset-btn" style="align-self:flex-start">Reset to ${escapeHtml(k.default_value)}</button>` : ""}
+    `;
+    document.getElementById("inspResetBtn")?.addEventListener("click", () => resetKnob(k));
+  }
+
+  async function commitKnobChange(k, newValue) {
+    try {
+      const data = await apiPost("/api/update-knob", {
+        file_id: k.file_id,
+        path: k.path,
+        value: newValue
+      });
+      state.invalidMap.delete(k.id);
+      k.value = data.result.value;
+      state.selectedKnobId = k.id;
+      recompute(false);
+      elStatusText.textContent = `Updated ${k.cname} -> ${k.value}`;
+    } catch (err) {
+      state.invalidMap.set(k.id, { raw: newValue, error: err.message });
+      state.selectedKnobId = k.id;
+      renderVirtualTable();
+      renderInspector();
+      elStatusText.textContent = `Error: ${err.message}`;
+    }
+  }
+
+  async function resetKnob(k) {
+    try {
+      const data = await apiPost("/api/reset-knob", { file_id: k.file_id, path: k.path });
+      state.invalidMap.delete(k.id);
+      k.value = data.result.value;
+      recompute(false);
+      elStatusText.textContent = `Reset ${k.cname} -> ${k.value}`;
+    } catch (err) {
+      elStatusText.textContent = `Reset error: ${err.message}`;
+    }
+  }
+
+  function jumpToMatch(delta) {
+    if (state.globalMatches.length === 0) return;
+    state.matchIndex = (state.matchIndex + delta + state.globalMatches.length) % state.globalMatches.length;
+    const target = state.globalMatches[state.matchIndex];
+    state.selectedKnobId = target.id;
+    if (state.selectedGroup !== "__ALL__" && state.selectedGroup !== target.group_key) {
+      state.selectedGroup = target.group_key;
+    }
+    recompute(false);
+    const rowIdx = state.visibleKnobs.findIndex(k => k.id === target.id);
+    if (rowIdx >= 0) {
+      elTableScroll.scrollTop = Math.max(0, rowIdx * ROW_HEIGHT - (elTableScroll.clientHeight / 2) + ROW_HEIGHT);
+      renderVirtualTable();
+    }
+  }
+
+  function openDiffModal() {
+    const diffs = state.knobs.filter(isModified);
+    elDiffCountTitle.textContent = diffs.length;
+    elDiffModalBody.innerHTML = diffs.length === 0
+      ? `<div class="empty-state">No changes yet.</div>`
+      : `<table class="diff-table"><thead><tr><th>Knob</th><th>Default</th><th>New</th><th></th></tr></thead><tbody>${
+          diffs.map(k => `<tr><td><strong>${escapeHtml(k.name)}</strong><div style="font-size:11px;color:var(--text-muted)">${escapeHtml(k.path)}</div></td><td class="diff-old">${escapeHtml(k.default_value)}</td><td class="diff-new">${escapeHtml(k.value)}</td><td style="text-align:right"><button class="reset-btn" data-modal-reset="${escapeHtml(k.id)}">Reset</button></td></tr>`).join("")
+        }</tbody></table>`;
+    elDiffModal.classList.add("open");
+  }
+
+  function readFileAsBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const bytes = new Uint8Array(reader.result);
+        let binary = "";
+        for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+        resolve(btoa(binary));
+      };
+      reader.onerror = reject;
+      reader.readAsArrayBuffer(file);
+    });
+  }
+
+  // Events
+  elTableScroll.addEventListener("scroll", renderVirtualTable);
+  elTreeList.addEventListener("click", e => {
+    const item = e.target.closest(".tree-item[data-group]");
+    if (!item) return;
+    state.selectedGroup = item.dataset.group;
+    elTableScroll.scrollTop = 0;
+    recompute(false);
+  });
+  elVirtualRows.addEventListener("click", e => {
+    const resetBtn = e.target.closest("button[data-reset-id]");
+    if (resetBtn) {
+      e.stopPropagation();
+      const k = state.knobs.find(x => x.id === resetBtn.dataset.resetId);
+      if (k) resetKnob(k);
+      return;
+    }
+    const row = e.target.closest(".knob-row[data-knob-id]");
+    if (row && state.selectedKnobId !== row.dataset.knobId) {
+      state.selectedKnobId = row.dataset.knobId;
+      elVirtualRows.querySelectorAll(".knob-row.selected").forEach(el => el.classList.remove("selected"));
+      row.classList.add("selected");
+      renderInspector();
+    }
+  });
+  elVirtualRows.addEventListener("change", e => {
+    const sel = e.target.closest("select[data-knob-id]");
+    if (sel) {
+      const k = state.knobs.find(x => x.id === sel.dataset.knobId);
+      if (k) commitKnobChange(k, sel.value);
+      return;
+    }
+    const inp = e.target.closest("input[data-knob-id]");
+    if (inp) {
+      const k = state.knobs.find(x => x.id === inp.dataset.knobId);
+      if (k) commitKnobChange(k, inp.value);
+    }
+  });
+  elVirtualRows.addEventListener("keydown", e => {
+    const inp = e.target.closest("input[data-knob-id]");
+    if (inp && e.key === "Enter") {
+      e.preventDefault();
+      inp.blur();
+    }
+  });
+
+  elSearchInput.addEventListener("input", () => {
+    state.searchQuery = elSearchInput.value;
+    elTableScroll.scrollTop = 0;
+    recompute(true);
+    if (state.globalMatches.length > 0) {
+      state.selectedKnobId = state.globalMatches[0].id;
+      renderVirtualTable();
+      renderInspector();
+    }
+  });
+  elSearchInput.addEventListener("keydown", e => {
+    if (e.key === "Enter") { e.preventDefault(); jumpToMatch(e.shiftKey ? -1 : 1); }
+    else if (e.key === "Escape") { elSearchInput.value = ""; state.searchQuery = ""; recompute(true); }
+  });
+  document.getElementById("btnClearSearch").addEventListener("click", () => {
+    elSearchInput.value = ""; state.searchQuery = ""; elSearchInput.focus(); recompute(true);
+  });
+  document.getElementById("scopeGroup").addEventListener("click", e => {
+    const btn = e.target.closest(".scope-btn");
+    if (!btn) return;
+    document.querySelectorAll(".scope-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.searchScope = btn.dataset.scope;
+    recompute(true);
+  });
+  elBtnPrev.addEventListener("click", () => jumpToMatch(-1));
+  elBtnNext.addEventListener("click", () => jumpToMatch(1));
+  elBtnModifiedOnly.addEventListener("click", () => { state.modifiedOnly = !state.modifiedOnly; elTableScroll.scrollTop = 0; recompute(true); });
+  elBtnDiff.addEventListener("click", openDiffModal);
+  document.getElementById("btnCloseDiff").addEventListener("click", () => elDiffModal.classList.remove("open"));
+  document.getElementById("btnCloseDiff2").addEventListener("click", () => elDiffModal.classList.remove("open"));
+  document.getElementById("btnExportDeltaCsv").addEventListener("click", () => { window.location.href = "/api/export?kind=csv"; });
+  document.getElementById("btnResetAll").addEventListener("click", async () => {
+    const data = await apiPost("/api/reset-all", {});
+    applyServerState(data.state);
+    openDiffModal();
+  });
+  elDiffModalBody.addEventListener("click", async e => {
+    const btn = e.target.closest("button[data-modal-reset]");
+    if (!btn) return;
+    const k = state.knobs.find(x => x.id === btn.dataset.modalReset);
+    if (k) { await resetKnob(k); openDiffModal(); }
+  });
+
+  document.getElementById("btnTheme").addEventListener("click", e => {
+    const root = document.documentElement;
+    const isDark = root.getAttribute("data-theme") === "dark";
+    root.setAttribute("data-theme", isDark ? "light" : "dark");
+    e.target.textContent = isDark ? "Dark" : "Light";
+  });
+  elBtnCopyPath.addEventListener("click", () => {
+    const k = state.knobs.find(x => x.id === state.selectedKnobId);
+    if (k) { navigator.clipboard?.writeText(k.path); elStatusText.textContent = `Copied: ${k.path}`; }
+  });
+
+  // Open XML
+  const elXmlInput = document.getElementById("xmlInput");
+  document.getElementById("btnOpenXml").addEventListener("click", () => elXmlInput.click());
+  elXmlInput.addEventListener("change", async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const clear = state.files.length === 0 ? true : confirm("Clear previously loaded XML config(s)?\nOK = Replace, Cancel = Append");
+    try {
+      const content = await file.text();
+      const data = await apiPost("/api/load-xml", { filename: file.name, content, clear });
+      state.selectedGroup = "__ALL__";
+      state.selectedKnobId = null;
+      applyServerState(data.state);
+      elStatusText.textContent = `Loaded ${file.name}`;
+    } catch (err) {
+      alert("Load XML failed: " + err.message);
+    }
+    elXmlInput.value = "";
+  });
+
+  // Load CSV / VL / SVD
+  const elOverlayInput = document.getElementById("overlayInput");
+  elLoadOverlay.addEventListener("click", () => elOverlayInput.click());
+  elOverlayInput.addEventListener("change", async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const lower = file.name.toLowerCase();
+    try {
+      const b64 = await readFileAsBase64(file);
+      let endpoint = "/api/load-csv";
+      if (lower.endsWith(".vl")) endpoint = "/api/load-bin";
+      else if (lower.endsWith(".svd")) endpoint = "/api/load-svd";
+      const data = await apiPost(endpoint, { content_b64: b64 });
+      applyServerState(data.state);
+      elStatusText.textContent = `Loaded ${file.name}`;
+    } catch (err) {
+      alert("Load failed: " + err.message);
+    }
+    elOverlayInput.value = "";
+  });
+
+  // Export
+  elExportSelect.addEventListener("change", () => {
+    const kind = elExportSelect.value;
+    if (!kind) return;
+    window.location.href = `/api/export?kind=${encodeURIComponent(kind)}`;
+    elExportSelect.value = "";
+  });
+
+  // Runtime UEFI Variables
+  elRuntimeSelect.addEventListener("change", async () => {
+    const action = elRuntimeSelect.value;
+    elRuntimeSelect.value = "";
+    if (!action) return;
+    if (action === "save" && !confirm("Save current configuration to live system UEFI variables?")) return;
+    if (action === "delete" && !confirm("DELETE all schema UEFI variables from this system?")) return;
+    try {
+      const data = await apiPost(`/api/runtime/${action}`, {});
+      if (data.state) applyServerState(data.state);
+      elStatusText.textContent = data.message || "Done";
+      showToast(data.message || "Done", "ok");
+    } catch (err) {
+      showToast("Runtime UEFI error: " + err.message, "err");
+      alert("Runtime UEFI error: " + err.message);
+    }
+  });
+
+  window.addEventListener("keydown", e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+      e.preventDefault(); elSearchInput.focus(); elSearchInput.select();
+    } else if (e.key === "Escape" && elDiffModal.classList.contains("open")) {
+      elDiffModal.classList.remove("open");
+    }
+  });
+
+  // Initial load
+  fetch("/api/state").then(r => r.json()).then(applyServerState).catch(err => {
+    elStatusText.textContent = `Failed to connect to backend: ${err.message}`;
+  });
+})();
+</script>
+</body>
+</html>
